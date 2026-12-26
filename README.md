@@ -60,8 +60,9 @@ Commit with `git commit -F <generated-file>`. Hand-written `git commit -m` is re
 
 - `.githooks/prepare-commit-msg` — rejects non-generated normal commits
 - `.githooks/commit-msg` — validates execution contract
-- `.githooks/pre-commit` — warns (never blocks) when a staged code file outside `docs/` and `records/` exceeds 1000 lines
-- Bootrap/migration commits are the only exception path
+- `.githooks/pre-commit` — warns (never blocks) on staged code files over 1000 lines, `sys.modules` indirection in production Python, or `new Function` / `vm.runInContext` source evaluation in JS/TS tests
+- `.githooks/pre-push` — warns when `records/STATUS.md` is stale and runs executable `scripts/ci.sh` locally when present (blocking push on failure; `SKIP_LOCAL_CI=1` to bypass)
+- Bootstrap/migration commits are the only exception path
 
 Run `sh scripts/install-hooks.sh` to enable tracked hooks locally.
 

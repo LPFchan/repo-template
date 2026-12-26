@@ -1,6 +1,6 @@
 # Repo Operating Model
 
-**Template version: 2.0.11**
+**Template version: 2.0.12**
 
 This document is the canonical repo contract for repo-template-style repos.
 
@@ -221,10 +221,11 @@ Required layers:
 
 - `prepare-commit-msg` hook: reject non-generated normal commits
 - `commit-msg` hook: validate the contract before commit lands
+- `pre-push` hook: run executable `scripts/ci.sh` locally when present (blocks push on failure; set `SKIP_LOCAL_CI=1` to bypass; skipped in automated sync/CI), and warn when `records/STATUS.md` is stale
 
 Advisory layer:
 
-- `pre-commit` hook: warn, never block, when a staged code file outside `docs/` and `records/` exceeds 1000 lines
+- `pre-commit` hook: warn, never block, when a staged code file outside `docs/` and `records/` exceeds 1000 lines, uses `sys.modules` indirection in production Python, or evaluates source strings (`new Function` / `vm.runInContext`) in JS/TS tests
 
 Every landed commit on the default branch must satisfy the contract regardless of origin (CLI, merge queue, bot, web UI).
 
