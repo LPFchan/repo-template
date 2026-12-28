@@ -40,7 +40,8 @@ Repo-agnostic skills (`sharpen-the-tip`, `prototype-mode`, `housekeeping`, `proa
 - Follow the stable-ID and provenance rules in `records/REPO.md`.
 - Do not put `LOG-*` ids inside `artifacts:`.
 - Do not invent a document shape when the repo already provides a canonical surface, directory `README.md`, or template.
-- Do not promote exploratory debate into truth docs or decisions until there is a concise accepted outcome.
+- Do not promote exploratory debate into `records/SPEC.md` or `records/decisions/` until there is a concise accepted outcome; snapshot settled experiments, ablations, root causes, and rejected paths into `records/research/` when they conclude rather than waiting for a final release.
+- Whenever `records/STATUS.md` marks an initiative done or opens a new phase, update the matching entry in `records/PLANS.md` in the same commit.
 - Do not turn an inbox review into a digest of every low-confidence idea. Report counts or clusters.
 - Do not write chatty transcripts where the repo expects normalized records.
 - Do not bypass commit provenance checks unless the commit is an explicit bootstrap or migration exception.

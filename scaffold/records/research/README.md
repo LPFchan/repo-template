@@ -10,7 +10,7 @@ Create one file per reusable exploration:
 
 ## When To Create One
 
-Create an `RSH-*` memo when a session produces learning worth future retrieval.
+Create an `RSH-*` memo when a session produces learning worth future retrieval. Write it as soon as an experiment, ablation, root-cause trace, or rejected path settles — do not wait for a final release.
 
 Do not create one for:
 

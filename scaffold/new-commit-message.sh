@@ -14,7 +14,8 @@ Options:
   --subject TEXT     Commit subject line. Required.
   --agent TEXT       Agent trailer value. Default: ${AGENT_ID:-copilot}
   --role TEXT        role trailer value. Default: worker
-  --project TEXT     project trailer value. Default: repo directory name
+  --project TEXT     project trailer value. Default: canonical Project id in
+                     records/SPEC.md, else main repo dir (worktree-safe)
   --artifacts TEXT   Optional comma-separated artifact ids.
   --output PATH      Write to PATH instead of an auto-generated temp file.
   --help             Show this help.
@@ -48,10 +49,68 @@ slugify_subject() {
     sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-//; s/-$//; s/^$/commit/'
 }
 
+default_project_id() {
+  python3 - "$repo_root" <<'PY_PROJECT'
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+root = Path(sys.argv[1]).resolve()
+spec = root / "records" / "SPEC.md"
+if spec.is_file():
+    try:
+        lines = spec.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        lines = []
+    fields = []
+    fence = None
+    tick = chr(96)
+    for line in lines:
+        marker = re.match(r" {0,3}(" + tick + r"{3,}|~{3,})(.*)$", line)
+        if fence is not None:
+            if (marker and marker[1][0] == fence[0]
+                    and len(marker[1]) >= len(fence) and not marker[2].strip()):
+                fence = None
+            continue
+        if marker:
+            fence = marker[1]
+            continue
+        field = re.fullmatch(r" {0,3}-[ \t]+Project id:[ \t]*(.*)", line)
+        table = re.fullmatch(r" {0,3}\|[ \t]*Project id[ \t]*\|[ \t]*([^|]*)\|[ \t]*", line)
+        bold = re.fullmatch(r" {0,3}\*\*Project id:\*\*[ \t]*(.*)", line)
+        if field or table or bold:
+            fields.append((field or table or bold)[1].strip())
+    if len(fields) == 1:
+        project_id = fields[0]
+        if project_id.startswith(tick) and project_id.endswith(tick) and len(project_id) >= 2:
+            project_id = project_id[1:-1]
+        if re.fullmatch(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", project_id):
+            print(project_id)
+            sys.exit(0)
+
+common = subprocess.run(
+    ["git", "-C", str(root), "rev-parse", "--git-common-dir"],
+    text=True, capture_output=True,
+)
+if common.returncode == 0 and common.stdout.strip():
+    common_path = Path(common.stdout.strip())
+    if not common_path.is_absolute():
+        common_path = (root / common_path).resolve()
+    else:
+        common_path = common_path.resolve()
+    if common_path.name == ".git" and common_path.parent.name:
+        print(common_path.parent.name.lower())
+        sys.exit(0)
+
+print(root.name.lower())
+PY_PROJECT
+}
+
 SUBJECT=""
 AGENT="${AGENT_ID:-copilot}"
 ROLE="worker"
-PROJECT=$(basename "$repo_root" | tr '[:upper:]' '[:lower:]')
+PROJECT=""
 ARTIFACTS=""
 OUTPUT=""
 
@@ -98,6 +157,10 @@ done
   usage >&2
   exit 2
 }
+
+if [ -z "$PROJECT" ]; then
+  PROJECT=$(default_project_id)
+fi
 
 suffix=$(agent_suffix "$AGENT") || {
   echo "--agent must contain at least one alphanumeric character after normalization" >&2

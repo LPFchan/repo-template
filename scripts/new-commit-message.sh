@@ -14,7 +14,8 @@ Options:
   --subject TEXT     Commit subject line. Required.
   --agent TEXT       Agent trailer value. Default: ${AGENT_ID:-copilot}
   --role TEXT        role trailer value. Default: worker
-  --project TEXT     project trailer value. Default: repo directory name
+  --project TEXT     project trailer value. Default: canonical Project id in
+                     records/SPEC.md, else main repo dir (worktree-safe)
   --artifacts TEXT   Optional comma-separated artifact ids.
   --output PATH      Write to PATH instead of an auto-generated temp file.
   --help             Show this help.
@@ -48,10 +49,68 @@ slugify_subject() {
     sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-//; s/-$//; s/^$/commit/'
 }
 
+default_project_id() {
+  python3 - "$repo_root" <<'PY_PROJECT'
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+root = Path(sys.argv[1]).resolve()
+spec = root / "records" / "SPEC.md"
+if spec.is_file():
+    try:
+        lines = spec.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        lines = []
+    fields = []
+    fence = None
+    tick = chr(96)
+    for line in lines:
+        marker = re.match(r" {0,3}(" + tick + r"{3,}|~{3,})(.*)$", line)
+        if fence is not None:
+            if (marker and marker[1][0] == fence[0]
+                    and len(marker[1]) >= len(fence) and not marker[2].strip()):
+                fence = None
+            continue
+        if marker:
+            fence = marker[1]
+            continue
+        field = re.fullmatch(r" {0,3}-[ \t]+Project id:[ \t]*(.*)", line)
+        table = re.fullmatch(r" {0,3}\|[ \t]*Project id[ \t]*\|[ \t]*([^|]*)\|[ \t]*", line)
+        bold = re.fullmatch(r" {0,3}\*\*Project id:\*\*[ \t]*(.*)", line)
+        if field or table or bold:
+            fields.append((field or table or bold)[1].strip())
+    if len(fields) == 1:
+        project_id = fields[0]
+        if project_id.startswith(tick) and project_id.endswith(tick) and len(project_id) >= 2:
+            project_id = project_id[1:-1]
+        if re.fullmatch(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", project_id):
+            print(project_id)
+            sys.exit(0)
+
+common = subprocess.run(
+    ["git", "-C", str(root), "rev-parse", "--git-common-dir"],
+    text=True, capture_output=True,
+)
+if common.returncode == 0 and common.stdout.strip():
+    common_path = Path(common.stdout.strip())
+    if not common_path.is_absolute():
+        common_path = (root / common_path).resolve()
+    else:
+        common_path = common_path.resolve()
+    if common_path.name == ".git" and common_path.parent.name:
+        print(common_path.parent.name.lower())
+        sys.exit(0)
+
+print(root.name.lower())
+PY_PROJECT
+}
+
 SUBJECT=""
 AGENT="${AGENT_ID:-copilot}"
 ROLE="worker"
-PROJECT=$(basename "$repo_root" | tr '[:upper:]' '[:lower:]')
+PROJECT=""
 ARTIFACTS=""
 OUTPUT=""
 
@@ -99,6 +158,10 @@ done
   exit 2
 }
 
+if [ -z "$PROJECT" ]; then
+  PROJECT=$(default_project_id)
+fi
+
 suffix=$(agent_suffix "$AGENT") || {
   echo "--agent must contain at least one alphanumeric character after normalization" >&2
   exit 2
@@ -106,6 +169,57 @@ suffix=$(agent_suffix "$AGENT") || {
 
 timestamp_body=$(TZ=Asia/Seoul date '+%Y-%m-%d %H-%M-%S KST')
 timestamp_id=$(TZ=Asia/Seoul date '+%Y%m%d-%H%M%S')
+# Allocate against committed IDs and already registered executions. The
+# validator remains authoritative; never overwrite a same-second ticket.
+timestamp_id=$(python3 - "$repo_root" "$timestamp_id" "$suffix" <<'PY_ID'
+from datetime import datetime, timedelta
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+root, stamp, suffix = sys.argv[1:]
+def git(*args):
+    return subprocess.run(["git", "-C", root, *args], text=True,
+                          capture_output=True)
+refs = ["HEAD"] if git("rev-parse", "--verify", "HEAD").returncode == 0 else []
+default = git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+if default.returncode == 0:
+    refs.append(default.stdout.strip())
+else:
+    for ref in ("refs/remotes/origin/main", "refs/remotes/origin/master"):
+        if git("show-ref", "--verify", "--quiet", ref).returncode == 0:
+            refs.append(ref)
+            break
+history = git("log", "--format=%B", *refs) if refs else None
+if history is not None and history.returncode:
+    sys.exit("Cannot inspect commit history for a fresh LOG ID")
+used = set()
+for value in re.findall(r"^commit: (.+)$", history.stdout if history is not None else "", re.MULTILINE):
+    used.update(item.strip() for item in value.split(","))
+location = git("rev-parse", "--git-path", "repo-template/generated-commit-ids")
+if location.returncode:
+    sys.exit("Cannot locate the generated-ID registry")
+registry = Path(location.stdout.strip())
+if not registry.is_absolute():
+    registry = Path(root) / registry
+candidate = datetime.strptime(stamp, "%Y%m%d-%H%M%S")
+while True:
+    token = candidate.strftime("%Y%m%d-%H%M%S")
+    identity = f"LOG-{token}-{suffix}"
+    if identity not in used:
+        registry.mkdir(parents=True, exist_ok=True)
+        try:
+            with (registry / identity).open("x") as reservation:
+                reservation.write("reserved=1\n")
+        except FileExistsError:
+            pass
+        else:
+            print(token)
+            break
+    candidate += timedelta(seconds=1)
+PY_ID
+)
 log_id="LOG-${timestamp_id}-${suffix}"
 
 if [ -z "$OUTPUT" ]; then

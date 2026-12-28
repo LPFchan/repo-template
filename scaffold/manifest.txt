@@ -35,6 +35,7 @@ records/upstream-intake/reports/internal-records/README.md -> records/upstream-i
 records/upstream-intake/reports/operator-briefs/README.md -> records/upstream-intake/reports/operator-briefs/README.md
 new-commit-message.sh -> scripts/new-commit-message.sh
 check-commit-standards.sh -> scripts/check-commit-standards.sh
+merge-pr.sh -> scripts/merge-pr.sh
 install-hooks.sh -> scripts/install-hooks.sh
 sync-preflight.py -> scripts/sync-preflight.py
 sync-from-template.sh -> scripts/sync-from-template.sh
