@@ -1,27 +1,70 @@
 #!/bin/sh
 
-# 1. Warn, never block, when records/STATUS.md is stale relative to the commits
-#    being pushed. Stale truth docs are how the Needs Work pile forms.
+# 1. Warn, never block, when records/STATUS.md or records/PLANS.md is stale
+#    (>7d or >5 non-record commits behind the pushed tip) on a push that
+#    changes non-record files without touching records/.
 # 2. If the repo ships an executable scripts/ci.sh, run it before pushing so
 #    local compile/lint/typecheck/test gates catch breakage before push.
 #    Set SKIP_LOCAL_CI=1 to bypass explicitly.
 
-status_file="records/STATUS.md"
 zero="0000000000000000000000000000000000000000"
 has_push=0
+stale_days=7
+stale_commits=5
+now=$(date +%s)
+
+default_base() {
+  ref=$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null || true)
+  if [ -n "$ref" ]; then
+    git merge-base "$1" "$ref" 2>/dev/null && return 0
+  fi
+  for cand in refs/remotes/origin/main refs/remotes/origin/master; do
+    if git show-ref --verify --quiet "$cand" 2>/dev/null; then
+      git merge-base "$1" "$cand" 2>/dev/null && return 0
+    fi
+  done
+  return 1
+}
 
 while read -r local_ref local_oid remote_ref remote_oid; do
   [ "$local_oid" = "$zero" ] && continue
   has_push=1
-  [ -f "$status_file" ] || continue
-  range="$remote_oid..$local_oid"
-  [ "$remote_oid" = "$zero" ] && range="$local_oid"
-  total=$(git rev-list --count "$range" 2>/dev/null || echo 0)
-  [ "$total" -gt 0 ] 2>/dev/null || continue
-  touched=$(git rev-list --count "$range" -- "$status_file" 2>/dev/null || echo 0)
-  if [ "$total" -ge 10 ] && [ "$touched" -eq 0 ]; then
-    echo "repo-template note: $total commits pushed without touching $status_file." >&2
-    echo "  If operational truth changed, update the snapshot before it drifts." >&2
+  if [ -n "${SYNC_VERSION:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+    continue
+  fi
+  if [ "$remote_oid" != "$zero" ]; then
+    range="$remote_oid..$local_oid"
+  elif base=$(default_base "$local_oid") && [ -n "$base" ] && [ "$base" != "$local_oid" ]; then
+    range="$base..$local_oid"
+  else
+    range="$local_oid"
+  fi
+  non_records=$(git rev-list --count "$range" -- . ':!records/' 2>/dev/null || echo 0)
+  [ "$non_records" -gt 0 ] 2>/dev/null || continue
+  rec_touched=$(git rev-list --count "$range" -- records/ 2>/dev/null || echo 0)
+  [ "$rec_touched" -eq 0 ] 2>/dev/null || continue
+
+  stale=""
+  for doc in records/STATUS.md records/PLANS.md; do
+    git cat-file -e "$local_oid:$doc" 2>/dev/null || continue
+    last_info=$(git log -1 --format='%H %ct' "$local_oid" -- "$doc" 2>/dev/null || true)
+    [ -n "$last_info" ] || continue
+    last_sha=${last_info%% *}
+    last_ts=${last_info#* }
+    behind=$(git rev-list --count "$last_sha..$local_oid" -- . ':!records/' 2>/dev/null || echo 0)
+    age_days=$(( (now - last_ts) / 86400 ))
+    [ "$age_days" -lt 0 ] && age_days=0
+    if [ "$behind" -gt "$stale_commits" ] || [ "$age_days" -gt "$stale_days" ]; then
+      if [ "$behind" -gt 0 ]; then
+        entry="$doc (${age_days}d, ${behind} commits behind)"
+      else
+        entry="$doc (${age_days}d old)"
+      fi
+      stale="${stale:+$stale; }$entry"
+    fi
+  done
+  if [ -n "$stale" ]; then
+    echo "repo-template note: pushing code without records/ update; stale: $stale. Check if a milestone, plan, decision, or research finding should be recorded." >&2
   fi
 done
 

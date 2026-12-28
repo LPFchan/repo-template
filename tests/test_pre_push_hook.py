@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 HOOK = Path(__file__).resolve().parents[1] / "scaffold/.githooks/pre-push"
@@ -33,6 +34,25 @@ class PrePushHookTests(unittest.TestCase):
         ci.write_text(body)
         ci.chmod(0o755 if executable else 0o644)
         return ci
+
+    def commit_file(self, path, content, msg, epoch=None):
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+        subprocess.run(["git", "add", path], cwd=self.repo, check=True)
+        env = dict(os.environ)
+        if epoch is not None:
+            stamp = f"{int(epoch)} +0900"
+            env["GIT_AUTHOR_DATE"] = stamp
+            env["GIT_COMMITTER_DATE"] = stamp
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "commit", "-qm", msg],
+            cwd=self.repo, env=env, check=True,
+        )
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=self.repo, text=True
+        ).strip()
 
     def run_hook(self, stdin_lines=None, extra_env=None):
         if stdin_lines is None:
@@ -70,7 +90,7 @@ class PrePushHookTests(unittest.TestCase):
         for label, stdin_lines, env in (
             ("SKIP_LOCAL_CI=1", None, {"SKIP_LOCAL_CI": "1"}),
             ("GITHUB_ACTIONS=true", None, {"GITHUB_ACTIONS": "true"}),
-            ("SYNC_VERSION", None, {"SYNC_VERSION": "2.0.12"}),
+            ("SYNC_VERSION", None, {"SYNC_VERSION": "2.0.13"}),
             ("delete-only", f"(delete) {ZERO} refs/heads/old {self.head}\n", None),
         ):
             with self.subTest(case=label):
@@ -82,6 +102,39 @@ class PrePushHookTests(unittest.TestCase):
         res = self.run_hook()
         self.assertEqual(res.returncode, 0)
         self.assertIn("not executable", res.stderr)
+
+    def test_single_commit_push_warns_when_status_or_plans_stale(self):
+        old_ts = time.time() - 12 * 86400
+        self.commit_file("records/STATUS.md", "# Status\n", "status", epoch=old_ts)
+        prev = self.commit_file("records/PLANS.md", "# Plans\n", "plans", epoch=old_ts)
+        tip = self.commit_file("src/mod.py", "x = 1\n", "code change")
+
+        # Single-commit push (prev..tip) still catches 12-day-old STATUS/PLANS.
+        res = self.run_hook(f"refs/heads/main {tip} refs/heads/main {prev}\n")
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("pushing code without records/ update", res.stderr)
+        self.assertIn("records/STATUS.md", res.stderr)
+        self.assertIn("records/PLANS.md", res.stderr)
+
+        # Automated sync stays quiet.
+        res_sync = self.run_hook(
+            f"refs/heads/main {tip} refs/heads/main {prev}\n",
+            extra_env={"SYNC_VERSION": "2.0.13"},
+        )
+        self.assertEqual(res_sync.returncode, 0)
+        self.assertEqual(res_sync.stderr, "")
+
+        # New branch push off origin/main also detects stale records.
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", prev], cwd=self.repo, check=True)
+        res_branch = self.run_hook(f"refs/heads/feat {tip} refs/heads/feat {ZERO}\n")
+        self.assertEqual(res_branch.returncode, 0)
+        self.assertIn("records/STATUS.md", res_branch.stderr)
+
+        # Pushing a commit that updates records/ silences the note.
+        tip2 = self.commit_file("records/STATUS.md", "# Updated\n", "update status")
+        res_ok = self.run_hook(f"refs/heads/main {tip2} refs/heads/main {tip}\n")
+        self.assertEqual(res_ok.returncode, 0)
+        self.assertEqual(res_ok.stderr, "")
 
 
 if __name__ == "__main__":

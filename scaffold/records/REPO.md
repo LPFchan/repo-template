@@ -1,6 +1,6 @@
 # Repo Operating Model
 
-**Template version: 2.0.12**
+**Template version: 2.0.13**
 
 This document is the canonical repo contract for repo-template-style repos.
 
@@ -105,7 +105,7 @@ Promote sparsely. Each layer receives only the part that belongs there, when it 
 | `upstream-intake/` | upstream review, conflict, carry-forward, operator escalation |
 | git via `LOG-*` | canonical execution history |
 
-A `DEC-*` exists only when a real product, architecture, workflow, trust, upstream, or repo-operating choice has been made. `SPEC.md`, `STATUS.md`, and `PLANS.md` receive concise outcomes, not copied debate.
+A `DEC-*` exists only when a real product, architecture, workflow, trust, upstream, or repo-operating choice has been made. `SPEC.md`, `STATUS.md`, and `PLANS.md` receive concise outcomes, not copied debate. Truth docs (`SPEC.md`, `DEC-*`) wait for acceptance; `research/` does not — snapshot settled experiments, ablations, root causes, and rejected paths into `RSH-*` as soon as they conclude instead of waiting for a final release. Whenever `STATUS.md` marks an initiative done or opens a new phase, retire or advance its matching entry in `PLANS.md` in the same commit.
 
 One task may touch multiple layers, but each layer must receive distinct information.
 
@@ -221,11 +221,11 @@ Required layers:
 
 - `prepare-commit-msg` hook: reject non-generated normal commits
 - `commit-msg` hook: validate the contract before commit lands
-- `pre-push` hook: run executable `scripts/ci.sh` locally when present (blocks push on failure; set `SKIP_LOCAL_CI=1` to bypass; skipped in automated sync/CI), and warn when `records/STATUS.md` is stale
+- `pre-push` hook: run executable `scripts/ci.sh` locally when present (blocks push on failure; set `SKIP_LOCAL_CI=1` to bypass; skipped in automated sync/CI), and warn when pushing non-record changes while `records/STATUS.md` or `records/PLANS.md` is stale (`>7` days or `>5` non-record commits behind)
 
 Advisory layer:
 
-- `pre-commit` hook: warn, never block, when a staged code file outside `docs/` and `records/` exceeds 1000 lines, uses `sys.modules` indirection in production Python, or evaluates source strings (`new Function` / `vm.runInContext`) in JS/TS tests
+- `pre-commit` hook: warn, never block, when a staged code file outside `docs/` and `records/` exceeds 1000 lines, uses `sys.modules` indirection in production Python, evaluates source strings (`new Function` / `vm.runInContext`) in JS/TS tests, or when code is staged without `records/` while `records/STATUS.md` or `records/PLANS.md` is stale (`>7` days or `>5` non-record commits behind)
 
 Every landed commit on the default branch must satisfy the contract regardless of origin (CLI, merge queue, bot, web UI).
 
@@ -233,7 +233,7 @@ Every landed commit on the default branch must satisfy the contract regardless o
 
 The global agent instructions own the landing policy. This section documents the mechanics.
 
-The PR loop: branch from the default branch, commit with the contract, push, open a PR, let the automated review bot review it, address findings, then squash merge and delete the branch. Branch commits may be incremental; the squash merge produces one commit on the default branch. The squash commit message must be generated with `scripts/new-commit-message.sh` and validated before merging — GitHub's auto-generated squash message never satisfies the contract. `scripts/merge-pr.sh` wraps this finish: message generation, validation, squash merge, branch deletion. Absorbed branch `LOG-*` ids are preserved off-Git per the Off-Git Provenance section. PR review comments are evidence, not authority — the operator decides what gets addressed.
+The PR loop: branch from the default branch, commit with the contract, push, open a PR, let the automated review bot review it, address findings, then squash merge and delete the branch. Branch commits may be incremental; the squash merge produces one commit on the default branch. The squash commit message must be generated with `scripts/new-commit-message.sh` and validated before merging — GitHub's auto-generated squash message never satisfies the contract. `scripts/merge-pr.sh` wraps this finish: message generation (including optional `--artifacts`), stale-records reminder, validation, squash merge, and branch deletion. Absorbed branch `LOG-*` ids are preserved off-Git per the Off-Git Provenance section. PR review comments are evidence, not authority — the operator decides what gets addressed.
 
 ## Off-Git Provenance
 

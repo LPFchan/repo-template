@@ -5,21 +5,29 @@
 #   1. File length over 1000 lines (split by responsibility, not via shims).
 #   2. sys.modules indirection in production Python (prefer explicit DI).
 #   3. new Function / vm.runInContext source slicing in JS/TS tests.
+#   4. Stale records/STATUS.md or records/PLANS.md (>7d or >5 non-record
+#      commits behind HEAD) when staging code without any records/ update.
 
 limit=1000
+stale_days=7
+stale_commits=5
 
-git diff --cached --name-only --diff-filter=ACMR | while IFS= read -r path; do
-  case "$path" in
-    docs/*|records/*) continue ;;
+is_code_path() {
+  case "$1" in
+    docs/*|records/*) return 1 ;;
   esac
-  case "$path" in
+  case "$1" in
     *.c|*.h|*.cc|*.cpp|*.cxx|*.hpp|*.hh|*.m|*.mm|*.cs|*.go|*.java|*.kt|*.kts|\
     *.scala|*.swift|*.rs|*.zig|*.py|*.pyi|*.rb|*.php|*.pl|*.lua|*.dart|*.r|*.R|\
     *.jl|*.ex|*.exs|*.erl|*.hs|*.ml|*.clj|*.js|*.jsx|*.mjs|*.cjs|*.ts|*.tsx|\
     *.mts|*.cts|*.vue|*.svelte|*.astro|*.html|*.css|*.scss|*.sass|*.less|\
-    *.sh|*.bash|*.zsh|*.fish|*.ps1|*.sql|*.gd|*.glsl|*.wgsl|*.hlsl) ;;
-    *) continue ;;
+    *.sh|*.bash|*.zsh|*.fish|*.ps1|*.sql|*.gd|*.glsl|*.wgsl|*.hlsl) return 0 ;;
+    *) return 1 ;;
   esac
+}
+
+git diff --cached --name-only --diff-filter=ACMR | while IFS= read -r path; do
+  is_code_path "$path" || continue
   lines=$(git show ":$path" | wc -l | tr -d ' ')
   if [ "$lines" -gt "$limit" ]; then
     echo "repo-template note: $path has $lines lines (limit $limit). Consider splitting by real responsibility (not via facade/sys.modules shims)." >&2
@@ -46,5 +54,38 @@ git diff --cached --name-only --diff-filter=ACMR | while IFS= read -r path; do
       ;;
   esac
 done
+
+has_staged_code=$(git diff --cached --name-only --diff-filter=ACMR | while IFS= read -r path; do
+  if is_code_path "$path"; then
+    echo 1
+    break
+  fi
+done)
+
+if [ "$has_staged_code" = "1" ] && ! git diff --cached --name-only -- records/ | grep -q . && git rev-parse --verify HEAD >/dev/null 2>&1; then
+  now=$(date +%s)
+  stale=""
+  for doc in records/STATUS.md records/PLANS.md; do
+    [ -f "$doc" ] || continue
+    last_info=$(git log -1 --format='%H %ct' -- "$doc" 2>/dev/null || true)
+    [ -n "$last_info" ] || continue
+    last_sha=${last_info%% *}
+    last_ts=${last_info#* }
+    behind=$(git rev-list --count "$last_sha..HEAD" -- . ':!records/' 2>/dev/null || echo 0)
+    age_days=$(( (now - last_ts) / 86400 ))
+    [ "$age_days" -lt 0 ] && age_days=0
+    if [ "$behind" -gt "$stale_commits" ] || [ "$age_days" -gt "$stale_days" ]; then
+      if [ "$behind" -gt 0 ]; then
+        entry="$doc (${age_days}d, ${behind} commits behind)"
+      else
+        entry="$doc (${age_days}d old)"
+      fi
+      stale="${stale:+$stale; }$entry"
+    fi
+  done
+  if [ -n "$stale" ]; then
+    echo "repo-template note: code staged without records/ update; stale: $stale. Check if a milestone, plan, decision, or research finding should be recorded." >&2
+  fi
+fi
 
 exit 0
